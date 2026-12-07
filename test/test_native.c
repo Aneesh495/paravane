@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include <assert.h>
+#include <signal.h>
+#include <unistd.h>
 
 static int g_tests_run = 0;
 static int g_tests_passed = 0;
@@ -100,12 +102,52 @@ static void test_acoustic_ray_tracing(void) {
     TEST_ASSERT(summary.travel_time > 0.5, "Travel time must be positive and non-trivial");
 }
 
+static void on_alarm(int sig) {
+    (void)sig;
+    fprintf(stderr, "FAIL: ray trace did not terminate (hung on invalid input)\n");
+    _exit(1);
+}
+
+static void test_ray_trace_rejects_invalid_input(void) {
+    double depths[3] = {0.0, 1000.0, 2000.0};
+    double speeds[3] = {1500.0, 1490.0, 1510.0};
+    double bad_speeds[3] = {1500.0, 0.0, 1510.0};
+    ParavaneRaySummary summary;
+
+    signal(SIGALRM, on_alarm);
+    alarm(5);
+
+    int rc = paravane_trace_ray_native(depths, speeds, 3, 500.0, 0.1, 5000.0, 0.0,
+                                       2500.0, NULL, 0, &summary);
+    TEST_ASSERT(rc == -1, "Zero step size must be rejected instead of looping forever");
+
+    rc = paravane_trace_ray_native(depths, speeds, 3, 500.0, 0.1, 5000.0, -5.0,
+                                   2500.0, NULL, 0, &summary);
+    TEST_ASSERT(rc == -1, "Negative step size must be rejected");
+
+    rc = paravane_trace_ray_native(depths, speeds, 3, 500.0, 0.1, 5000.0, NAN,
+                                   2500.0, NULL, 0, &summary);
+    TEST_ASSERT(rc == -1, "NaN step size must be rejected");
+
+    rc = paravane_trace_ray_native(depths, bad_speeds, 3, 500.0, 0.1, 5000.0, 5.0,
+                                   2500.0, NULL, 0, &summary);
+    TEST_ASSERT(rc == -1, "Non-positive sound speed must be rejected");
+
+    rc = paravane_trace_ray_native(depths, speeds, 3, 500.0, 0.1, 5000.0, 5.0,
+                                   2500.0, NULL, 0, &summary);
+    TEST_ASSERT(rc == 0, "Valid trace without a point buffer must succeed");
+    TEST_ASSERT(summary.final_x >= 5000.0, "Unbuffered trace must run to max range");
+
+    alarm(0);
+}
+
 int main(void) {
     printf("==> Running Paravane C Native Acceleration tests...\n");
     test_crc16_ccitt();
     test_mat15_ops();
     test_point_cloud();
     test_acoustic_ray_tracing();
+    test_ray_trace_rejects_invalid_input();
     printf("    All %d native tests passed successfully.\n", g_tests_passed);
     return 0;
 }

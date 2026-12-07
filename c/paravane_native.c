@@ -68,6 +68,17 @@ int paravane_trace_ray_native(
     if (!depths || !speeds || layer_count < 2 || !out_summary) {
         return -1;
     }
+    /* A zero, negative or non-finite step never advances the ray, so the
+     * integration loop would spin forever when no point buffer bounds it. */
+    if (!isfinite(step_size) || step_size <= 0.0) {
+        return -1;
+    }
+    /* Sound speed is a divisor in every RK4 stage. */
+    for (size_t i = 0; i < layer_count; i++) {
+        if (!isfinite(speeds[i]) || speeds[i] <= 0.0) {
+            return -1;
+        }
+    }
 
     double cur_x = 0.0;
     double cur_z = z_src;
